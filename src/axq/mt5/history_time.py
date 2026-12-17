@@ -81,6 +81,23 @@ def broker_epochs_to_utc(epochs: pd.Series, clock: BrokerClock) -> pd.Series:
     return localized.dt.tz_convert(UTC)
 
 
+def broker_epoch_seconds_to_utc(raw_epoch_seconds: float, clock: BrokerClock) -> datetime:
+    """Convert one MT5 epoch (broker wall clock, seconds, may be fractional) to true UTC."""
+    if raw_epoch_seconds <= 0:
+        raise MT5TimeNormalizationError("broker timestamp must be positive")
+    wall = datetime.fromtimestamp(raw_epoch_seconds, tz=UTC).replace(tzinfo=None)
+    if clock.fixed_offset is not None:
+        return (wall - clock.fixed_offset).replace(tzinfo=UTC)
+    new_york_wall = wall - NEW_YORK_TO_BROKER
+    earlier = new_york_wall.replace(tzinfo=NEW_YORK, fold=0)
+    later = new_york_wall.replace(tzinfo=NEW_YORK, fold=1)
+    if earlier.utcoffset() != later.utcoffset():
+        raise MT5TimeNormalizationError(
+            f"broker time {wall} falls in a New York daylight-saving transition hour"
+        )
+    return earlier.astimezone(UTC)
+
+
 def utc_to_broker_wall(at: datetime, clock: BrokerClock) -> datetime:
     """UTC instant -> the broker wall-clock value MT5 compares range bounds against."""
     if at.tzinfo is None:
@@ -151,6 +168,7 @@ def rates_to_utc_frame(rates: Any, clock: BrokerClock) -> pd.DataFrame:
 __all__ = [
     "DEFAULT_BROKER_CLOCK",
     "BrokerClock",
+    "broker_epoch_seconds_to_utc",
     "broker_epochs_to_utc",
     "rates_to_utc_frame",
     "utc_to_broker_wall",

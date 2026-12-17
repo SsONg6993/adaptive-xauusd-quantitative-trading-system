@@ -15,6 +15,7 @@ from axq.execution_boundary import (
     TransportFailure,
 )
 from axq.mt5.contracts import MT5Gateway, MT5SymbolMapping
+from axq.mt5.time_normalization import MT5BrokerTimeNormalizer, MT5TimeNormalizationError
 from axq.runtime.clock import ensure_utc
 from axq.schemas import Signal
 
@@ -43,17 +44,19 @@ class MT5EntryPreflight:
         config: MT5TransportConfig,
         clock: Callable[[], datetime],
         kill_switch: Callable[[], bool],
+        broker_time_normalizer: MT5BrokerTimeNormalizer | None = None,
     ) -> None:
         self._gateway = gateway
         self._mapping = symbol_mapping
         self._config = config
         self._clock = clock
         self._kill_switch = kill_switch
+        self._broker_time = broker_time_normalizer
 
     def observe(self, intent: ExecutionIntent) -> ExecutionObservation:
         facts = self._facts(intent)
-        tick_time = _tick_time(facts.tick)
         available_at = ensure_utc(self._clock())
+        tick_time = broker_tick_time(facts.tick, available_at, self._broker_time)
         if tick_time > available_at:
             raise TransportFailure("MT5 tick is later than the local UTC clock")
         bid = _positive_float(facts.tick, "bid")
@@ -111,7 +114,9 @@ class MT5EntryPreflight:
         ):
             raise TransportFailure("symbol trading is disabled")
 
-        _validate_tick_freshness(facts.tick, ensure_utc(self._clock()), self._config)
+        _validate_tick_freshness(
+            facts.tick, ensure_utc(self._clock()), self._config, self._broker_time
+        )
 
         broker_symbol = facts.broker_symbol
         if str(facts.symbol.get("name", "")) != broker_symbol:
@@ -199,11 +204,32 @@ def _account_mode(
     return ExecutionAccountMode.UNKNOWN
 
 
-def _tick_time(tick: Mapping[str, object]) -> datetime:
+def broker_tick_time(
+    tick: Mapping[str, object],
+    observed_at: datetime,
+    normalizer: MT5BrokerTimeNormalizer | None,
+) -> datetime:
+    """UTC time of an MT5 tick, whose time_msc is broker wall clock.
+
+    With the session normalizer the frozen whole-hour offset is removed, and an offset
+    change or a tick beyond the normalizer's future tolerance fails closed. Without
+    one, time_msc is read as UTC: on any broker ahead of UTC the tick then looks
+    ahead of the clock and the caller's freshness check rejects it.
+    """
     raw = tick.get("time_msc")
     if raw is None:
         raise TransportFailure("MT5 tick lacks time_msc")
-    return datetime.fromtimestamp(_float_value(raw) / 1000.0, tz=UTC)
+    milliseconds = _float_value(raw)
+    if normalizer is None:
+        return datetime.fromtimestamp(milliseconds / 1000.0, tz=UTC)
+    try:
+        return normalizer.normalize_tick(
+            raw_tick_time=int(milliseconds // 1_000),
+            raw_tick_time_msc=int(milliseconds),
+            observed_at=observed_at,
+        ).normalized_at
+    except MT5TimeNormalizationError as exc:
+        raise TransportFailure(f"MT5 tick time normalization failed: {exc}") from exc
 
 
 def _positive_float(values: Mapping[str, object], name: str) -> float:
@@ -253,9 +279,12 @@ def _validate_stop(
 
 
 def _validate_tick_freshness(
-    tick: Mapping[str, object], now: datetime, config: MT5TransportConfig
+    tick: Mapping[str, object],
+    now: datetime,
+    config: MT5TransportConfig,
+    normalizer: MT5BrokerTimeNormalizer | None,
 ) -> None:
-    tick_at = _tick_time(tick)
+    tick_at = broker_tick_time(tick, now, normalizer)
     age = (now - tick_at).total_seconds()
     if age < 0.0:
         raise TransportFailure("MT5 tick is later than the local UTC clock")

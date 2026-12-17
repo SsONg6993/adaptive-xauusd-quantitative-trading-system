@@ -13,6 +13,7 @@ import pytest
 
 from axq.mt5.history_time import (
     BrokerClock,
+    broker_epoch_seconds_to_utc,
     broker_epochs_to_utc,
     utc_to_broker_wall,
     verify_broker_clock,
@@ -269,3 +270,26 @@ def test_clock_check_waits_for_a_freshly_launched_terminal_to_sync() -> None:
         verify_terminal_clock(
             _SyncingMT5(stale_reads=1), "XAUUSD", NY7, wait=timedelta(0), sleep=sleeps.append
         )
+
+
+def test_single_broker_epoch_converts_to_true_utc_in_both_seasons() -> None:
+    summer = broker_epoch_seconds_to_utc(
+        pd.Timestamp("2026-09-08 20:35:10.250", tz="UTC").timestamp(), NY7
+    )
+    winter = broker_epoch_seconds_to_utc(_server_epoch("2026-12-16 23:55"), NY7)
+    fixed = broker_epoch_seconds_to_utc(
+        _server_epoch("2026-09-08 20:35"), BrokerClock.parse("utc+2")
+    )
+
+    assert summer == datetime(2026, 9, 8, 17, 35, 10, 250_000, tzinfo=UTC)
+    assert winter == datetime(2026, 12, 16, 21, 55, tzinfo=UTC)
+    assert fixed == datetime(2026, 9, 8, 18, 35, tzinfo=UTC)
+
+
+def test_single_broker_epoch_in_transition_hour_or_non_positive_fails_closed() -> None:
+    with pytest.raises(MT5TimeNormalizationError, match="daylight-saving"):
+        broker_epoch_seconds_to_utc(_server_epoch("2026-11-01 08:30"), NY7)
+    with pytest.raises(MT5TimeNormalizationError, match="daylight-saving"):
+        broker_epoch_seconds_to_utc(_server_epoch("2026-03-08 09:30"), NY7)
+    with pytest.raises(MT5TimeNormalizationError, match="positive"):
+        broker_epoch_seconds_to_utc(0, NY7)

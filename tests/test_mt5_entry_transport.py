@@ -17,6 +17,11 @@ from axq.execution_boundary import (
 )
 from axq.mt5 import MT5Constants, MT5SymbolMapping
 from axq.mt5.entry import MT5ExecutionAdapter, default_mt5_transport_config
+from axq.mt5.time_normalization import (
+    MT5BrokerEnvironmentIdentity,
+    MT5BrokerTimeNormalizer,
+    infer_broker_time_offset,
+)
 from axq.schemas import Signal
 
 T0 = datetime(2025, 1, 6, 12, 0, tzinfo=UTC)
@@ -196,6 +201,7 @@ def _adapter(
     *,
     ledger=None,
     kill_switch=lambda: False,
+    broker_time_normalizer: MT5BrokerTimeNormalizer | None = None,
 ) -> MT5ExecutionAdapter:
     return MT5ExecutionAdapter(
         policy=_policy(mode),
@@ -208,6 +214,22 @@ def _adapter(
         config=default_mt5_transport_config(),
         clock=lambda: T0 + timedelta(seconds=1),
         kill_switch=kill_switch,
+        broker_time_normalizer=broker_time_normalizer,
+    )
+
+
+def _session_normalizer(offset_hours: int) -> MT5BrokerTimeNormalizer:
+    raw_tick = T0 + timedelta(hours=offset_hours)
+    return MT5BrokerTimeNormalizer(
+        infer_broker_time_offset(
+            raw_tick_time=int(raw_tick.timestamp()),
+            raw_tick_time_msc=int(raw_tick.timestamp() * 1_000),
+            observed_at=T0,
+            canonical_instrument="XAUUSD",
+            resolved_broker_symbol="XAUUSD.demo",
+            instrument_resolution_id="rbi-test",
+            environment=MT5BrokerEnvironmentIdentity(broker_server="test"),
+        )
     )
 
 
@@ -400,4 +422,37 @@ def test_kill_switch_blocks_before_order_check_or_send() -> None:
 
     assert result.status is ExecutionResultStatus.FAILED
     assert gateway.check_requests == []
+    assert gateway.send_requests == []
+
+
+def test_broker_wall_clock_tick_is_normalized_before_freshness_checks() -> None:
+    # Vantage reports a tick at T0 as 14:00 (UTC+2 broker wall clock).
+    gateway = EntryGateway(tick_time=T0 + timedelta(hours=2))
+
+    unnormalized = _adapter(ExecutionMode.DEMO_ENABLED, gateway).execute(
+        _intent(ExecutionMode.DEMO_ENABLED)
+    )
+    assert unnormalized.status is not ExecutionResultStatus.FILLED
+    assert gateway.send_requests == []
+
+    result = _adapter(
+        ExecutionMode.DEMO_ENABLED,
+        gateway,
+        broker_time_normalizer=_session_normalizer(2),
+    ).execute(_intent(ExecutionMode.DEMO_ENABLED))
+
+    assert result.status is ExecutionResultStatus.FILLED
+    assert len(gateway.send_requests) == 1
+
+
+def test_broker_offset_change_mid_session_blocks_entry_mutation() -> None:
+    gateway = EntryGateway(tick_time=T0 + timedelta(hours=3))
+
+    result = _adapter(
+        ExecutionMode.DEMO_ENABLED,
+        gateway,
+        broker_time_normalizer=_session_normalizer(2),
+    ).execute(_intent(ExecutionMode.DEMO_ENABLED))
+
+    assert result.status is not ExecutionResultStatus.FILLED
     assert gateway.send_requests == []

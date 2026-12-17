@@ -207,7 +207,33 @@ def test_snapshot_maps_account_market_books_exposure_and_constraints() -> None:
     assert gateway.connect_calls == 1
 
 
-def test_shadow_snapshot_normalizes_tick_but_leaves_unverified_object_times_unchanged() -> None:
+def _three_hour_normalizer() -> MT5BrokerTimeNormalizer:
+    raw_tick = NOW + timedelta(hours=3)
+    return MT5BrokerTimeNormalizer(
+        infer_broker_time_offset(
+            raw_tick_time=int(raw_tick.timestamp()),
+            raw_tick_time_msc=int(raw_tick.timestamp() * 1_000),
+            observed_at=NOW,
+            canonical_instrument="XAUUSD",
+            resolved_broker_symbol="XAUUSD.demo",
+            instrument_resolution_id="rbi-test",
+            environment=MT5BrokerEnvironmentIdentity(
+                broker_server="test",
+                account_login_digest="login-digest",
+                account_trade_mode=0,
+                terminal_company="test",
+                terminal_build=1,
+            ),
+        )
+    )
+
+
+def _broker_wall(at: datetime, *, hours: int = 3) -> int:
+    """MT5 encodes broker wall-clock time (UTC+hours) as if it were a UTC epoch."""
+    return int((at + timedelta(hours=hours)).timestamp())
+
+
+def test_shadow_snapshot_normalizes_tick_and_object_times_with_session_offset() -> None:
     gateway = SnapshotGateway()
     raw_tick = NOW + timedelta(hours=3)
     gateway.symbol_info_tick = lambda symbol: {  # type: ignore[method-assign]
@@ -218,20 +244,20 @@ def test_shadow_snapshot_normalizes_tick_but_leaves_unverified_object_times_unch
         "ask": 2500.2,
         "last": 0.0,
     }
-    resolution = infer_broker_time_offset(
-        raw_tick_time=int(raw_tick.timestamp()),
-        raw_tick_time_msc=int(raw_tick.timestamp() * 1_000),
-        observed_at=NOW,
-        canonical_instrument="XAUUSD",
-        resolved_broker_symbol="XAUUSD.demo",
-        instrument_resolution_id="rbi-test",
-        environment=MT5BrokerEnvironmentIdentity(
-            broker_server="test",
-            account_login_digest="login-digest",
-            account_trade_mode=0,
-            terminal_company="test",
-            terminal_build=1,
-        ),
+    raw_positions = gateway.positions_get
+    raw_orders = gateway.orders_get
+    opened = NOW - timedelta(minutes=30)
+    created = NOW - timedelta(minutes=20)
+    expires = NOW + timedelta(hours=4)
+    gateway.positions_get = lambda symbol=None: (  # type: ignore[method-assign]
+        {**raw_positions(symbol)[0], "time": _broker_wall(opened)},
+    )
+    gateway.orders_get = lambda symbol=None: (  # type: ignore[method-assign]
+        {
+            **raw_orders(symbol)[0],
+            "time_setup": _broker_wall(created),
+            "time_expiration": _broker_wall(expires),
+        },
     )
     provider = MT5BrokerSnapshotProvider(
         gateway=gateway,
@@ -242,7 +268,7 @@ def test_shadow_snapshot_normalizes_tick_but_leaves_unverified_object_times_unch
         source="mt5-shadow",
         source_version="1.0.0",
         stale_after_ms=30_000,
-        broker_time_normalizer=MT5BrokerTimeNormalizer(resolution),
+        broker_time_normalizer=_three_hour_normalizer(),
     )
 
     snapshot = provider.capture()
@@ -250,9 +276,12 @@ def test_shadow_snapshot_normalizes_tick_but_leaves_unverified_object_times_unch
     assert snapshot.market.as_of == NOW
     assert snapshot.market.freshness.observed_at == NOW
     assert snapshot.market.last is None
-    # Position/order clock encoding is not proven equivalent to market-data encoding in V1.
-    assert snapshot.positions.positions[0].opened_at == NOW.replace(minute=0)
-    assert snapshot.orders.orders[0].created_at == NOW.replace(minute=1)
+    # Verified on a Vantage demo terminal: position/deal/order times use the same
+    # broker wall clock as ticks, so the session offset applies to them too.
+    assert snapshot.positions.positions[0].opened_at == opened
+    assert snapshot.orders.orders[0].created_at == created
+    assert snapshot.orders.orders[0].expires_at == expires
+    assert all(item.opened_at <= snapshot.as_of for item in snapshot.positions.positions)
 
 
 def test_shadow_snapshot_accepts_normalizer_operational_future_tolerance() -> None:

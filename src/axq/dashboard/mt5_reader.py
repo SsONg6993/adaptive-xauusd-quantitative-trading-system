@@ -11,6 +11,12 @@ from typing import Literal, Protocol, cast
 from pydantic import Field, field_validator
 
 from axq.dashboard.contracts import ComponentState, ComponentStatus, DashboardModel
+from axq.mt5.history_time import (
+    DEFAULT_BROKER_CLOCK,
+    BrokerClock,
+    broker_epoch_seconds_to_utc,
+)
+from axq.mt5.time_normalization import MT5TimeNormalizationError
 
 
 class MT5ReadError(RuntimeError):
@@ -234,14 +240,23 @@ def _position(
     )
 
 
-def _quote_time(tick: Mapping[str, object]) -> datetime | None:
+def _quote_time(tick: Mapping[str, object], clock: BrokerClock) -> datetime | None:
+    """MT5 tick times are broker wall clock encoded like a UTC epoch."""
     milliseconds = _number(tick, "time_msc")
-    if milliseconds is not None and milliseconds > 0:
-        return datetime.fromtimestamp(milliseconds / 1_000, tz=UTC)
     seconds = _number(tick, "time")
-    if seconds is not None and seconds > 0:
-        return datetime.fromtimestamp(seconds, tz=UTC)
-    return None
+    raw = (
+        milliseconds / 1_000
+        if milliseconds is not None and milliseconds > 0
+        else seconds
+        if seconds is not None and seconds > 0
+        else None
+    )
+    if raw is None:
+        return None
+    try:
+        return broker_epoch_seconds_to_utc(raw, clock)
+    except MT5TimeNormalizationError:
+        return None
 
 
 def _empty_snapshot(
@@ -271,8 +286,13 @@ def read_live_mt5_snapshot(
     terminal_path: str | None = None,
     adapter: MT5ReadOnlyAdapter | None = None,
     now: Callable[[], datetime] = lambda: datetime.now(UTC),
+    broker_clock: BrokerClock | None = None,
 ) -> LiveMT5Snapshot:
-    """Read one live snapshot using exactly the configured symbol and no mutations."""
+    """Read one live snapshot using exactly the configured symbol and no mutations.
+
+    Quote times are converted from broker wall clock with `broker_clock`, by default
+    the New York + 7h rule the configured broker (Vantage) uses.
+    """
 
     configured_symbol = symbol.strip()
     observed_at = now()
@@ -319,7 +339,8 @@ def read_live_mt5_snapshot(
         bid = None if tick is None else _number(tick, "bid")
         ask = None if tick is None else _number(tick, "ask")
         valid_tick = bid is not None and ask is not None and bid > 0 and ask >= bid
-        quote_at = None if tick is None else _quote_time(tick)
+        clock = broker_clock or BrokerClock.parse(DEFAULT_BROKER_CLOCK)
+        quote_at = None if tick is None else _quote_time(tick, clock)
         quote_is_stale = (
             valid_tick
             and quote_at is not None

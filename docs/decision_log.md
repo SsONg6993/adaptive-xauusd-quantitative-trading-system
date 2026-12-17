@@ -524,3 +524,38 @@ do not silently rewrite earlier decisions.
   broker-time labelled; re-download them before drawing any session- or time-of-day conclusion.
   Position, deal, and Dashboard quote timestamps in `axq.mt5.snapshot` and
   `axq.dashboard.mt5_reader` have the same broker-clock assumption and are not changed here.
+
+## 2026-12-17 — Live account, position, order, and Dashboard quote times are broker-clock aware
+
+- **Decision:** `MT5BrokerSnapshotProvider` converts position `time`, order `time_setup`, and order
+  `time_expiration` with the session's frozen `MT5BrokerTimeNormalizer`, the same one the Shadow
+  runtime already uses for ticks and M5/M15 bars. `MT5EntryPreflight`, `MT5ExecutionAdapter`, and
+  `MT5PositionActionAdapter` accept an optional `broker_time_normalizer` and pass submission-time
+  ticks through `normalize_tick` before their unchanged freshness checks (stale, or later than the
+  local UTC clock, still blocks the mutation); a broker offset change mid-session fails closed. The
+  Dashboard has no session normalizer, so `read_live_mt5_snapshot` converts the quote time with the
+  `axq.mt5.history_time` clock rule (`broker_clock`, default `new-york+7`), via the new scalar
+  `broker_epoch_seconds_to_utc`. Without a normalizer the snapshot and transports keep the legacy
+  UTC reading; on any broker ahead of UTC that path already fails closed (tick `CLOCK_SKEW` / "tick
+  ahead").
+- **Reason:** The 2026-09 snapshot code left object times unconverted because their clock was "not
+  proven equivalent" to ticks. It is now proven, read-only, on the Vantage demo terminal: all
+  three deals of the last 120 days matched a tick at the deal's own encoded time (none at ±2h or
+  ±3h), and each open position's `time` equals its opening deal's. Left unconverted, a position opened within the
+  last 2–3 hours carries an `opened_at` later than the snapshot's `as_of`, which the Position
+  Management and Discipline contracts reject and which makes position age negative; the Dashboard
+  showed every fresh quote as STALE; and both transports could never pass their tick check on
+  Vantage.
+- **Consequence:** Master, Discipline, and Risk semantics are unchanged; they now receive true UTC
+  object times. The transports are not wired to a live session anywhere yet, so whoever wires them
+  must pass the session normalizer. A position held across a US daylight-saving weekend is
+  converted with the session's current offset, so its `opened_at` can be off by one hour (earlier
+  in spring, later in autumn, never in the future); the Shadow runtime has no configured broker clock
+  rule to do better. **Persisted rows written with broker-time values:**
+  `.worktrees/phase-9-llm-reasoning/runtime/live-shadow/shadow-runtime.sqlite3` holds 140 records
+  (20 `RUNTIME_EVENT` `POSITIONS_UPDATED`, 120 `RUNTIME_STATE`) from 2026-09-16 14:03:01Z to
+  14:35:08Z for one manual XAUUSD BUY, ticket 2028463271, recorded with `opened_at`
+  2026-09-16T17:03:00Z, three hours later than true UTC (true open 14:03:00Z). A read-only scan of
+  every other journal under the repository found no position or order times, and Dashboard quote
+  times are never persisted. The journal is append-only and is not rewritten; anyone reading it must
+  subtract three hours from those `opened_at` values.

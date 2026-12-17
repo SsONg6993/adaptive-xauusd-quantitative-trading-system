@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import ast
 from collections import namedtuple
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 from axq.dashboard.contracts import ComponentState
@@ -12,6 +12,7 @@ from axq.dashboard.mt5_reader import (
     MetaTrader5ReadOnlyAdapter,
     read_live_mt5_snapshot,
 )
+from axq.mt5.history_time import BrokerClock
 
 
 class FakeMT5Module:
@@ -164,7 +165,8 @@ def test_valid_account_quote_and_positions_use_exact_configured_symbol() -> None
 
     assert snapshot.component.state is ComponentState.ONLINE
     assert snapshot.quote_component.state is ComponentState.STALE
-    assert snapshot.quote_updated_at == datetime(2026, 9, 12, 10, 20, tzinfo=UTC)
+    # 10:20 broker wall clock (New York + 7h, UTC+3 in September) is 07:20 UTC.
+    assert snapshot.quote_updated_at == datetime(2026, 9, 12, 7, 20, tzinfo=UTC)
     assert snapshot.account_login == 123456
     assert snapshot.server == "Broker-Demo"
     assert snapshot.balance == 10_000.0
@@ -182,6 +184,50 @@ def test_valid_account_quote_and_positions_use_exact_configured_symbol() -> None
     assert len(snapshot.positions) == 1
     assert snapshot.positions[0].direction == "BUY"
     assert snapshot.positions[0].symbol == "XAUUSD.sc"
+
+
+def _quote_module(tick_wall: datetime) -> FakeMT5Module:
+    """Tick time is broker wall clock encoded like a UTC epoch, as MT5 reports it."""
+    return FakeMT5Module(
+        terminal={"connected": True},
+        account={"login": 1, "server": "VantageMarkets-Demo"},
+        tick={
+            "bid": 2510.10,
+            "ask": 2510.35,
+            "time": int(tick_wall.timestamp()),
+            "time_msc": int(tick_wall.timestamp() * 1_000),
+        },
+    )
+
+
+def test_fresh_broker_wall_clock_quote_is_available_not_stale() -> None:
+    quote_utc = _now() - timedelta(seconds=10)
+    module = _quote_module(quote_utc + timedelta(hours=3))
+
+    snapshot = read_live_mt5_snapshot(
+        symbol="XAUUSD.sc",
+        adapter=MetaTrader5ReadOnlyAdapter(module_loader=lambda: module),
+        now=_now,
+    )
+
+    assert snapshot.quote_component.state is ComponentState.AVAILABLE
+    assert snapshot.quote_updated_at == quote_utc
+    assert snapshot.quote_component.as_of == quote_utc.isoformat()
+
+
+def test_quote_time_uses_the_configured_broker_clock() -> None:
+    quote_utc = _now() - timedelta(seconds=5)
+    module = _quote_module(quote_utc + timedelta(hours=2))
+
+    snapshot = read_live_mt5_snapshot(
+        symbol="XAUUSD.sc",
+        adapter=MetaTrader5ReadOnlyAdapter(module_loader=lambda: module),
+        now=_now,
+        broker_clock=BrokerClock.parse("utc+2"),
+    )
+
+    assert snapshot.quote_component.state is ComponentState.AVAILABLE
+    assert snapshot.quote_updated_at == quote_utc
 
 
 def test_missing_or_invalid_exact_symbol_tick_is_unavailable_without_fallback() -> None:
