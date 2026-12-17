@@ -505,3 +505,22 @@ do not silently rewrite earlier decisions.
   Large live journals are queried by indexed semantic subsets for recovery and Candidate context,
   avoiding repeated full-history decoding without rewriting history or changing replay. V1 discussion
   remains advisory and records zero confidence/stance change. Phase 9 Task 2 remains PAUSED.
+
+## 2026-12-17 — Bulk MT5 history is converted from broker clock to true UTC
+
+- **Decision:** `data/download_mt5.py`, `data/build_mt5_dataset.py`, and
+  `data/inspect_mt5_history.py` convert MT5 bar times through `axq.mt5.history_time` using an explicit
+  broker clock rule (default `new-york+7`, or a fixed `utc+N`). Range requests are translated to the
+  broker wall clock, and a fresh tick must confirm the rule before any download; a stale tick is
+  retried while a just-launched terminal syncs, then fails closed. `--allow-unverified-clock` is the
+  only explicit override (needed while the market is closed).
+- **Reason:** The three scripts stored MT5 epoch seconds as UTC, but MT5 reports broker wall-clock
+  time. On Vantage that is New York + 7h, so history was 3 hours late in US summer and 2 hours late
+  in US winter. The live Shadow path already normalized ticks, but it infers one whole-hour offset,
+  which cannot cover history that spans a daylight-saving change.
+- **Consequence:** New downloads carry true UTC bar opens, so session features, the execution-window
+  analysis, and live/replay comparisons use one clock. Raw files and datasets built before this fix
+  (including `data/raw/mt5/xauusd-six-months` and the Phase 7/8 replays built from it) remain
+  broker-time labelled; re-download them before drawing any session- or time-of-day conclusion.
+  Position, deal, and Dashboard quote timestamps in `axq.mt5.snapshot` and
+  `axq.dashboard.mt5_reader` have the same broker-clock assumption and are not changed here.

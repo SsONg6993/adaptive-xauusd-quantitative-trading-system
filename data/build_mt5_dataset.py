@@ -10,10 +10,17 @@ from typing import Any, cast
 
 import pandas as pd
 import yaml  # type: ignore[import-untyped]
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 from axq.config import load_config
 from axq.datasets import DatasetBuildConfig, assemble_dataset, write_dataset
+from axq.mt5.history_time import (
+    DEFAULT_BROKER_CLOCK,
+    BrokerClock,
+    rates_to_utc_frame,
+    utc_to_broker_wall,
+    verify_terminal_clock,
+)
 from axq.quant.trainer import _git_identity
 
 
@@ -23,6 +30,12 @@ class HistoryBuildConfig(BaseModel):
     lookback_days: int = Field(gt=0)
     timeframes: list[str] = Field(min_length=1)
     raw_output_root: Path
+    broker_clock: str = DEFAULT_BROKER_CLOCK
+
+    @field_validator("broker_clock")
+    @classmethod
+    def _valid_clock(cls, value: str) -> str:
+        return BrokerClock.parse(value).spec
 
 
 def _mapping(mt5: Any) -> dict[str, int]:
@@ -48,6 +61,11 @@ def main() -> None:
     parser.add_argument("--history-config", required=True, type=Path)
     parser.add_argument("--dataset-config", required=True, type=Path)
     parser.add_argument("--execute", action="store_true")
+    parser.add_argument(
+        "--allow-unverified-clock",
+        action="store_true",
+        help="skip checking the broker clock against a fresh tick (market closed)",
+    )
     args = parser.parse_args()
     history = HistoryBuildConfig.model_validate(_load(args.history_config))
     dataset = DatasetBuildConfig.model_validate(_load(args.dataset_config))
@@ -62,6 +80,7 @@ def main() -> None:
         "start_utc": start.isoformat(),
         "end_utc": end.isoformat(),
         "timeframes": history.timeframes,
+        "broker_clock": history.broker_clock,
         "raw_output_root": str(history.raw_output_root),
         "dataset_output_root": str(dataset.output_root),
         "trades_enabled": False,
@@ -83,13 +102,21 @@ def main() -> None:
         symbol = history.symbol if history.symbol in symbols else (matches[0] if matches else None)
         if symbol is None or not mt5.symbol_select(symbol, True):
             raise SystemExit(f"No broker symbol matching {history.symbol!r}")
+        clock = BrokerClock.parse(history.broker_clock)
+        if not args.allow_unverified_clock:
+            verify_terminal_clock(mt5, symbol, clock)
         codes = _mapping(mt5)
         for timeframe in history.timeframes:
-            rates = mt5.copy_rates_range(symbol, codes[timeframe], start, end)
+            # MT5 compares range bounds with broker wall-clock bar times.
+            rates = mt5.copy_rates_range(
+                symbol,
+                codes[timeframe],
+                utc_to_broker_wall(start, clock),
+                utc_to_broker_wall(end, clock),
+            )
             if rates is None:
                 raise RuntimeError(f"MT5 history failed for {timeframe}: {mt5.last_error()}")
-            frame = pd.DataFrame(rates).rename(columns={"time": "timestamp"})
-            frame["timestamp"] = pd.to_datetime(frame["timestamp"], unit="s", utc=True)
+            frame = rates_to_utc_frame(rates, clock)
             minutes = {"M5": 5, "M15": 15, "H1": 60, "H4": 240}[timeframe]
             frame = frame[
                 frame["timestamp"] + pd.Timedelta(minutes=minutes) <= pd.Timestamp(end)

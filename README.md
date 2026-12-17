@@ -371,6 +371,12 @@ python data/validate.py --input data/processed/xauusd_m5_sample.csv --timeframe 
 python data/build_features.py --input data/processed/xauusd_m5_sample.csv --output data/processed/xauusd_m5_features.csv --config configs/base.yaml --quality-report runtime/feature-quality-smoke.json
 ```
 
+Timestamps are converted from the broker's server clock to true UTC. The default rule is
+`--broker-clock new-york+7` (Vantage and most gold brokers: UTC+3 in US summer, UTC+2 in US winter);
+pass a fixed offset such as `utc+2` for a broker that does not follow US daylight saving. The script
+checks the rule against a fresh tick and refuses to download if they disagree; add
+`--allow-unverified-clock` only when the market is closed and you are sure of the rule.
+
 Download M15/H1/H4 separately and synchronize only completed higher-timeframe bars:
 
 ```powershell

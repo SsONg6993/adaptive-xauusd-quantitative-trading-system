@@ -295,6 +295,9 @@ status-transition history; no lifecycle mutation occurs.
 
 ## Important risks
 
+- MT5 history downloaded before 2026-12-17 is labelled UTC but is broker time (New York + 7h, i.e.
+  3h late in US summer, 2h in US winter). The download scripts are fixed; older raw files, datasets,
+  and replay results built from them need a re-download before any time-of-day or session analysis.
 - The prior real sample is tiny, class-imbalanced, and its OOS results have already been viewed.
 - XGBoost, LightGBM, real CUDA/OpenCL training, large ablations, and full walk-forward results remain
   unvalidated until the user runs the documented local workflow.
