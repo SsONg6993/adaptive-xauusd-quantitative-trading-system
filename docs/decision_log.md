@@ -559,3 +559,32 @@ do not silently rewrite earlier decisions.
   every other journal under the repository found no position or order times, and Dashboard quote
   times are never persisted. The journal is append-only and is not rewritten; anyone reading it must
   subtract three hours from those `opened_at` values.
+
+## 2026-12-18 — The hourly check leads with candle size, not direction
+
+- **Decision:** Add a standalone, read-only "hourly check" console (`axq.hourly_check`,
+  `scripts/hourly_check.py`, `下一小时体检.cmd`). For the XAUUSD H1 candle that is forming, it shows:
+  - the expected high−low with an 80% band;
+  - a direction probability, shown with its tested hit rate;
+  - nearby key levels;
+  - a self-scored 7-day track record.
+
+  It is not wired into Master, Shadow, Discipline, or Risk, and it makes market-data MT5 calls only.
+- **Reason:** The user asked for a tool that says whether the next candle goes up or down. A
+  walk-forward study (H1 2020-01..2026-12, test months 2022-01..2026-11, each fitted only on earlier
+  bars) found:
+  - **Direction:** about 51% accuracy. Even the most confident 5% of calls reached only 51.6%, with
+    years flipping sign, and a 0.18 spread against a 2.4 median body erases that.
+  - **Size:** predictable. Recent range × hour-of-day correlates 0.75 with the actual range.
+
+  A direction-only tool would therefore mislead, and size is what is useful.
+- **Consequence:**
+  - **Size gate.** Size is shown only while walk-forward MAE ≤ 0.95× the naive 24-bar mean and the
+    80% band covers 75–85%. At introduction: 0.86× and 78.9%.
+  - **Direction.** It is always shown with its bucket's tested hit rate: 50.2% / 52.1% / 52.1% for
+    |p−0.5| < 2%, 2–4%, ≥ 4%.
+  - **Wording.** The output never says buy or sell.
+  - **Journal.** It is append-only; scoring adds rows and never edits earlier ones.
+  - **Models.** They refit at start and daily, are not registered, and promote nothing.
+  - **Longer horizons.** Predictability over 4h or a day was not studied and needs its own test.
+

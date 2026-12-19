@@ -198,6 +198,31 @@ sequenceDiagram
 - Dashboard refresh does not trigger agents, MT5 initialization, LLM calls, or feature recomputation.
 - Repeated idle polling does not recompute the full decision pipeline.
 
+## Hourly check (下一小时体检)
+
+A standalone, read-only console for the XAUUSD H1 candle that is forming. Double-click
+`下一小时体检.cmd` in the project root (drag a shortcut to the desktop if you like). Start and log in
+to MT5 first. The window refreshes every 30 seconds and recomputes when a new candle opens.
+
+It shows:
+
+- **Expected size** (high−low) with an 80% band, compared with what is usual for that hour.
+- **Direction** as an honest probability, next to the hit rate that confidence level actually had on
+  unseen months (about 50–52%: next-candle colour is close to a coin flip).
+- **Key levels** within reach: today's and yesterday's broker-day high/low and $10 round numbers.
+- **Track record** for the last 7 days, scored automatically from an append-only journal in
+  `runtime/hourly-check/journal.csv`.
+
+The size line only appears while the walk-forward check passes:
+
+- the size error must be at most 0.95× the naive 24-bar mean;
+- the 80% band must cover 75–85% of candles.
+
+The models are refitted on all H1 history since 2020 at start and once a day. It uses market data
+only (no account access, no orders), is not part of the Master/Shadow decision path, and never says
+buy or sell. Options: `python scripts/hourly_check.py --once` prints one screen; `--terminal
+"C:\Program Files\MetaTrader 5\terminal64.exe"` (or `AXQ_MT5_TERMINAL`) picks a terminal.
+
 ## Paused Phase 9 retrieval scope
 
 Phase 9 Task 2 is paused after its strict offline contract foundation. The repository contains

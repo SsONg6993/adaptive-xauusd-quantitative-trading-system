@@ -293,6 +293,17 @@ Phase 8 Task 11 appends transition authorization only after exact current-candid
 accepted-review checks. The authorization history is replay-derived and separate from the proposal
 status-transition history; no lifecycle mutation occurs.
 
+## Hourly check
+
+A standalone read-only console (`下一小时体检.cmd`) for the forming XAUUSD H1 candle. It shows:
+
+- the expected size, which passes a walk-forward gate;
+- a direction probability, shown with its tested ~50–52% hit rate;
+- key levels;
+- a self-scored track record.
+
+It is outside the decision kernel; see the 2026-12-18 decision log entry.
+
 ## Important risks
 
 - MT5 history downloaded before 2026-12-17 is labelled UTC but is broker time (New York + 7h, i.e.
