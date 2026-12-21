@@ -304,6 +304,12 @@ A standalone read-only console (`下一小时体检.cmd`) for the forming XAUUSD
 
 It is outside the decision kernel; see the 2026-12-18 decision log entry.
 
+## Gold workspace
+
+A standalone read-only local page (`黄金工作台.cmd`) with calibrated touch probabilities and ranges for
+1 hour, 4 hours and 1 day, plus a self-scored live record. No direction signal. It is outside the
+decision kernel; see the 2026-12-21 decision log entry.
+
 ## Important risks
 
 - MT5 history downloaded before 2026-12-17 is labelled UTC but is broker time (New York + 7h, i.e.
