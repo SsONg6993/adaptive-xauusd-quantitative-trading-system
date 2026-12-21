@@ -7,11 +7,10 @@ from datetime import datetime, timedelta
 from zoneinfo import ZoneInfo
 
 from axq.hourly_check.journal import TrackRecord
-from axq.hourly_check.levels import ROUND_LABEL, Level
+from axq.hourly_check.levels import Level, cap_round_numbers
 from axq.hourly_check.models import RangeForecast
 
 MYT = ZoneInfo("Asia/Kuala_Lumpur")
-MAX_ROUND_NUMBERS_PER_SIDE = 2
 TRUSTED_HIT_RATE = 0.53
 TRUSTED_SAMPLE = 500
 FOOTER = "只读行情，不下单。每根 K 线开盘后自动更新，关掉窗口即停止。"
@@ -66,8 +65,7 @@ def _direction_line(prob_up: float, bucket_hit: tuple[float, int] | None) -> str
 
 def format_levels(levels: list[Level]) -> str:
     """Nearest first. Every real high/low is kept; only round numbers are capped."""
-    rounds = [lv for lv in levels if lv.label == ROUND_LABEL][:MAX_ROUND_NUMBERS_PER_SIDE]
-    shown = [lv for lv in levels if lv.label != ROUND_LABEL or lv in rounds]
+    shown = cap_round_numbers(levels)
     return "  ".join(f"{_price(lv.price)}（{lv.label}）" for lv in shown) if shown else "附近没有"
 
 

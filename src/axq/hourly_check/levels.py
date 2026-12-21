@@ -9,6 +9,7 @@ import pandas as pd
 
 ROUND_STEP = 10.0
 ROUND_LABEL = "整数"
+MAX_ROUND_NUMBERS_PER_SIDE = 2
 NEW_YORK = "America/New_York"
 
 
@@ -47,4 +48,10 @@ def key_levels(
     return above, below
 
 
-__all__ = ["ROUND_LABEL", "Level", "broker_day", "key_levels"]
+def cap_round_numbers(levels: list[Level]) -> list[Level]:
+    """Keep every real high/low but only the nearest round numbers (input is nearest first)."""
+    rounds = [lv for lv in levels if lv.label == ROUND_LABEL][:MAX_ROUND_NUMBERS_PER_SIDE]
+    return [lv for lv in levels if lv.label != ROUND_LABEL or lv in rounds]
+
+
+__all__ = ["ROUND_LABEL", "Level", "broker_day", "cap_round_numbers", "key_levels"]
