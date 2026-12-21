@@ -592,3 +592,25 @@ do not silently rewrite earlier decisions.
     quotes. The fresh-tick check runs on every poll, so a dropped connection hides the numbers.
   - **Longer horizons.** Predictability over 4h or a day was not studied and needs its own test.
 
+## 2026-12-21 — The gold workspace predicts whether a level is touched, not direction
+
+- **Decision:** Add a standalone, read-only local page (`axq.gold_workspace`, `scripts/gold_workspace.py`,
+  `黄金工作台.cmd`) built around the probability that a price is touched within 1, 4 or 23 trading hours.
+  It shares the read-only H1 feed with the hourly check and is not wired into Master, Shadow,
+  Discipline or Risk. The user chose a separate page over a tab in the AXQ Dashboard.
+- **Reason:** A walk-forward study on XAUUSD H1 from 2018-04 (quarterly refits, overlapping labels
+  purged) kept 2024-07..2026-11 as a confirmation period.
+  - **Direction:** logistic regression (gold only, or with XAGUSD, EURUSD, USDJPY and SP500) and
+    LightGBM never beat always guessing up. Best 52.2% / 54.0% / 58.6% at 4 / 23 / 115 bars, against
+    52.7% / 54.4% / 58.9%.
+  - **Touch:** scaling by recent volatility and hour-of-day activity gives calibrated chances. Over
+    2021-01..2026-12 the mean calibration error is 0.2 / 0.3 / 0.8 points, and Brier is 8.6% / 6.2% /
+    2.2% below the frequency of the last 1000 hours.
+  - **Any time of day:** on M5 data from 2025-10, asking at half past is as accurate as on the hour.
+- **Consequence:**
+  - **Gate, per horizon.** Hidden unless Brier beats the simple frequency over all quarters and over
+    the last 180 days, calibration error is at most 3 points, and the 80% band covers 75–85%.
+  - **Journal.** Append-only, with distances fixed in advance.
+  - **History.** Gold "H1" before 2018-04 on this terminal is daily bars; never train on it.
+  - **Limits.** Touch chances say nothing about what price does after the touch. The 1-day horizon has
+    the smallest advantage.

@@ -223,6 +223,23 @@ only (no account access, no orders), is not part of the Master/Shadow decision p
 buy or sell. Options: `python scripts/hourly_check.py --once` prints one screen; `--terminal
 "C:\Program Files\MetaTrader 5\terminal64.exe"` (or `AXQ_MT5_TERMINAL`) picks a terminal.
 
+## Gold workspace (黄金工作台)
+
+A standalone, read-only local page (`http://127.0.0.1:8511`). Double-click `黄金工作台.cmd`, keep its
+window open, and log in to MT5 first. It refreshes every 30 seconds and shows:
+
+- **Level calculator:** the chance that any price you type is touched within 1 hour, 4 hours, or 1
+  day (23 trading hours; closed hours do not count).
+- **Key levels:** the same chances for today's and yesterday's high/low and $10 round numbers.
+- **Expected range** for each horizon with an 80% band.
+- **Live record:** forecasts at fixed distances (±0.25%, ±0.5%, ±1%), logged hourly to an append-only
+  journal in `runtime/gold-workspace/` and scored when they fall due.
+
+It gives no up/down signal, because no direction model beat always guessing up. Each horizon is
+re-validated at start and daily, and hidden when it fails (see `gate_problem` in
+`axq.gold_workspace.validation`). It makes market-data calls only and is not part of the
+Master/Shadow decision path. Set `AXQ_MT5_TERMINAL` to pick a terminal.
+
 ## Paused Phase 9 retrieval scope
 
 Phase 9 Task 2 is paused after its strict offline contract foundation. The repository contains
