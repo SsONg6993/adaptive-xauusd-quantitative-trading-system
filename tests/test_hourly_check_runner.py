@@ -10,6 +10,7 @@ import pandas as pd
 import pytest
 
 from axq.hourly_check import runner as runner_module
+from axq.hourly_check.feed import scheduled_open
 from axq.hourly_check.journal import Journal
 from axq.hourly_check.levels import Level
 from axq.hourly_check.render import format_levels
@@ -153,7 +154,7 @@ def test_runner_only_calls_market_data_api(tmp_path: Path) -> None:
 def test_market_schedule(new_york: str, is_open: bool) -> None:
     at = pd.Timestamp(new_york, tz="America/New_York").to_pydatetime()
 
-    assert runner_module.scheduled_open(at) is is_open
+    assert scheduled_open(at) is is_open
 
 
 def test_freshly_launched_terminal_is_waited_for_not_called_closed(tmp_path: Path) -> None:
@@ -164,7 +165,7 @@ def test_freshly_launched_terminal_is_waited_for_not_called_closed(tmp_path: Pat
 
     assert "预计波幅" in screen and "休市中" not in screen
     assert len(sleeps) == 3
-    assert runner._history is not None and len(runner._history) == len(BARS)
+    assert runner.feed.history is not None and len(runner.feed.history) == len(BARS)
 
 
 def test_unsynced_terminal_is_reported_as_unsynced(tmp_path: Path) -> None:
@@ -186,7 +187,7 @@ def test_long_pause_leaves_no_hole_in_history(tmp_path: Path) -> None:
 
     runner.step(LAST_OPEN + timedelta(minutes=20))
 
-    assert runner._history is not None and len(runner._history) == len(BARS)
+    assert runner.feed.history is not None and len(runner.feed.history) == len(BARS)
 
 
 def test_stale_quote_mid_candle_hides_numbers(tmp_path: Path) -> None:
