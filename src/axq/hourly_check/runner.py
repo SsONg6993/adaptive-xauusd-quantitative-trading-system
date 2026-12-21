@@ -6,10 +6,13 @@ access. Every bar time goes through the broker clock rule and is verified agains
 
 from __future__ import annotations
 
+import time
+from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
+from zoneinfo import ZoneInfo
 
 import pandas as pd
 
@@ -54,7 +57,27 @@ RECENT_WINDOW = timedelta(days=5)
 REFIT_EVERY = timedelta(days=1)
 LEVEL_REACH = 2.0
 BAR = timedelta(hours=1)
+SYNC_ATTEMPTS = 15
+SYNC_PAUSE_SECONDS = 2.0
+NEW_YORK = ZoneInfo("America/New_York")
 CLOSED_MESSAGE = "休市中，下一根开盘后自动更新"
+UNSYNCED_MESSAGE = (
+    "现在应该是交易时间，但 MT5 还没有最新行情：可能刚启动还在同步、断线了，或今天是假日。"
+    "30 秒后自动重试。"
+)
+
+
+def scheduled_open(now: datetime) -> bool:
+    """Regular gold hours in New York time: Sun 18:00 to Fri 17:00, closed daily 17:00-18:00."""
+    local = now.astimezone(NEW_YORK)
+    weekday = local.weekday()
+    if weekday == 5:
+        return False
+    if weekday == 6:
+        return local.hour >= 18
+    if weekday == 4:
+        return local.hour < 17
+    return local.hour != 17
 
 
 @dataclass(frozen=True)
@@ -63,6 +86,10 @@ class _Fitted:
     range_model: RangeModel
     direction_model: DirectionModel
     report: ValidationReport
+
+
+def _has_forming_candle(history: pd.DataFrame, now: datetime) -> bool:
+    return not history.empty and bool(history["timestamp"].iloc[-1] + BAR > now)
 
 
 class HourlyCheckRunner:
@@ -77,6 +104,7 @@ class HourlyCheckRunner:
         terminal: str | None = None,
         history_start: datetime = HISTORY_START,
         first_month: str = "2022-01",
+        sleep: Callable[[float], object] = time.sleep,
     ) -> None:
         self.mt5 = mt5
         self.journal = journal
@@ -86,10 +114,11 @@ class HourlyCheckRunner:
         self.terminal = terminal
         self.history_start = history_start
         self.first_month = first_month
+        self._sleep = sleep
         self._connected = False
+        self._sync_waited = False
         self._history: pd.DataFrame | None = None
         self._fitted: _Fitted | None = None
-        self._verified_candle: datetime | None = None
 
     def close(self) -> None:
         if self._connected:
@@ -104,6 +133,7 @@ class HourlyCheckRunner:
             return f"MT5 未连接：{self.mt5.last_error()}。请先打开并登录 MT5，30 秒后自动重试。"
         self.mt5.symbol_select(self.symbol, True)
         self._connected = True
+        self._sync_waited = False
         return None
 
     def _download(self, start: datetime, end: datetime) -> pd.DataFrame:
@@ -119,10 +149,12 @@ class HourlyCheckRunner:
         return frame[["timestamp", "open", "high", "low", "close"]] if len(frame) else frame
 
     def _refresh_history(self, now: datetime) -> pd.DataFrame:
-        if self._history is None:
+        if self._history is None or self._history.empty:
             self._history = self._download(self.history_start, now + BAR)
         else:
-            recent = self._download(now - RECENT_WINDOW, now + BAR)
+            # Reach back to the last known bar so a long pause leaves no hole.
+            known = self._history["timestamp"].iloc[-1].to_pydatetime()
+            recent = self._download(min(known, now - RECENT_WINDOW), now + BAR)
             merged = pd.concat([self._history, recent])
             self._history = (
                 merged.drop_duplicates("timestamp", keep="last")
@@ -130,6 +162,20 @@ class HourlyCheckRunner:
                 .reset_index(drop=True)
             )
         return self._history
+
+    def _synced_history(self, now: datetime) -> pd.DataFrame:
+        """A just-launched terminal serves cached bars until it syncs; give it time once."""
+        history = self._refresh_history(now)
+        if self._sync_waited or not scheduled_open(now):
+            return history
+        self._sync_waited = True
+        for _ in range(SYNC_ATTEMPTS):
+            if _has_forming_candle(history, now):
+                break
+            self._sleep(SYNC_PAUSE_SECONDS)
+            self._history = None
+            history = self._refresh_history(now)
+        return history
 
     def _fit(self, completed: pd.DataFrame, now: datetime) -> _Fitted:
         if self._fitted is None or now - self._fitted.at >= REFIT_EVERY:
@@ -151,22 +197,23 @@ class HourlyCheckRunner:
             self.close()
             return render_status(f"{exc}。30 秒后自动重试。", now)
         except MT5TimeNormalizationError as exc:
-            return render_status(f"时钟核对未通过，暂不显示数字：{exc}", now)
+            return render_status(
+                "MT5 的报价不是最新的（可能断线了），或服务器时钟规则不对，暂不显示数字。"
+                f"30 秒后自动重试。\n详情：{exc}",
+                now,
+            )
 
     def _step(self, now: datetime) -> str:
         problem = self._connect()
         if problem:
             return render_status(problem, now)
-        history = self._refresh_history(now)
-        if history.empty:
-            return render_status("MT5 没有返回 XAUUSD 的 1 小时 K 线。", now)
+        history = self._synced_history(now)
+        if not _has_forming_candle(history, now):
+            return render_status(UNSYNCED_MESSAGE if scheduled_open(now) else CLOSED_MESSAGE, now)
+        # Every poll, not once per candle: a dropped connection must not leave old prices up.
+        verify_terminal_clock(self.mt5, self.symbol, self.clock, wait=timedelta(0))
         last = history.iloc[-1]
         candle_open = last["timestamp"].to_pydatetime()
-        if candle_open + BAR <= now:
-            return render_status(CLOSED_MESSAGE, now)
-        if self._verified_candle != candle_open:
-            verify_terminal_clock(self.mt5, self.symbol, self.clock, wait=timedelta(0))
-            self._verified_candle = candle_open
         completed = history.iloc[:-1]
         fitted = self._fit(completed, now)
         self.journal.score_pending(completed)

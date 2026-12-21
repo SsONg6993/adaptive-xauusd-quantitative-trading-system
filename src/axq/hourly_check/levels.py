@@ -8,6 +8,7 @@ from dataclasses import dataclass
 import pandas as pd
 
 ROUND_STEP = 10.0
+ROUND_LABEL = "整数"
 NEW_YORK = "America/New_York"
 
 
@@ -38,7 +39,7 @@ def key_levels(
     first = math.ceil((price - half_width) / ROUND_STEP) * ROUND_STEP
     step = first
     while step <= price + half_width:
-        candidates.append(Level(step, "整数"))
+        candidates.append(Level(step, ROUND_LABEL))
         step += ROUND_STEP
     near = [lv for lv in candidates if abs(lv.price - price) <= half_width and lv.price != price]
     above = sorted((lv for lv in near if lv.price > price), key=lambda lv: lv.price)
@@ -46,4 +47,4 @@ def key_levels(
     return above, below
 
 
-__all__ = ["Level", "broker_day", "key_levels"]
+__all__ = ["ROUND_LABEL", "Level", "broker_day", "key_levels"]

@@ -7,11 +7,11 @@ from datetime import datetime, timedelta
 from zoneinfo import ZoneInfo
 
 from axq.hourly_check.journal import TrackRecord
-from axq.hourly_check.levels import Level
+from axq.hourly_check.levels import ROUND_LABEL, Level
 from axq.hourly_check.models import RangeForecast
 
 MYT = ZoneInfo("Asia/Kuala_Lumpur")
-MAX_LEVELS_PER_SIDE = 3
+MAX_ROUND_NUMBERS_PER_SIDE = 2
 TRUSTED_HIT_RATE = 0.53
 TRUSTED_SAMPLE = 500
 FOOTER = "只读行情，不下单。每根 K 线开盘后自动更新，关掉窗口即停止。"
@@ -35,7 +35,7 @@ def _clock(at: datetime) -> str:
 
 
 def _price(value: float) -> str:
-    return f"{value:.0f}" if value == round(value) else f"{value:.1f}"
+    return f"{value:.0f}" if value == round(value) else f"{value:.2f}"
 
 
 def _size_line(size: RangeForecast | None) -> str:
@@ -64,8 +64,10 @@ def _direction_line(prob_up: float, bucket_hit: tuple[float, int] | None) -> str
     return line + f"接近抛硬币，历史上这种把握只猜对 {hit:.0%}（{n} 次）"
 
 
-def _levels(levels: list[Level]) -> str:
-    shown = levels[:MAX_LEVELS_PER_SIDE]
+def format_levels(levels: list[Level]) -> str:
+    """Nearest first. Every real high/low is kept; only round numbers are capped."""
+    rounds = [lv for lv in levels if lv.label == ROUND_LABEL][:MAX_ROUND_NUMBERS_PER_SIDE]
+    shown = [lv for lv in levels if lv.label != ROUND_LABEL or lv in rounds]
     return "  ".join(f"{_price(lv.price)}（{lv.label}）" for lv in shown) if shown else "附近没有"
 
 
@@ -94,8 +96,8 @@ def render_check(view: CheckView) -> str:
         "",
         _size_line(view.size),
         _direction_line(view.prob_up, view.bucket_hit),
-        f"关键价位    上方 {_levels(view.above)}",
-        f"            下方 {_levels(view.below)}",
+        f"关键价位    上方 {format_levels(view.above)}",
+        f"            下方 {format_levels(view.below)}",
         "",
         *_record_lines(view.record),
         "",
@@ -116,4 +118,4 @@ def render_status(message: str, now: datetime) -> str:
     )
 
 
-__all__ = ["CheckView", "render_check", "render_status"]
+__all__ = ["CheckView", "format_levels", "render_check", "render_status"]

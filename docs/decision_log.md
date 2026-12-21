@@ -586,5 +586,9 @@ do not silently rewrite earlier decisions.
   - **Wording.** The output never says buy or sell.
   - **Journal.** It is append-only; scoring adds rows and never edits earlier ones.
   - **Models.** They refit at start and daily, are not registered, and promote nothing.
+  - **Stale terminal (found in the first live run, 2026-12-21).** A just-launched terminal serves
+    cached bars, which looked like a closed market. "Closed" is now decided by the regular New York
+    schedule. Otherwise the check waits up to 30 s once per connection, then says MT5 has no current
+    quotes. The fresh-tick check runs on every poll, so a dropped connection hides the numbers.
   - **Longer horizons.** Predictability over 4h or a day was not studied and needs its own test.
 
