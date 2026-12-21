@@ -8,6 +8,11 @@ import pytest
 from axq.execution_boundary import ExecutionMode, ExecutionResultStatus
 from axq.mt5 import MT5Constants, MT5SymbolMapping
 from axq.mt5.position import MT5PositionActionAdapter
+from axq.mt5.time_normalization import (
+    MT5BrokerEnvironmentIdentity,
+    MT5BrokerTimeNormalizer,
+    infer_broker_time_offset,
+)
 from axq.position_actions import PositionActionIntent, PositionActionReason, PositionActionType
 from axq.position_actions.persistence import SQLitePositionActionTransportLedger
 from axq.position_actions.transport import (
@@ -56,7 +61,9 @@ class PositionGateway:
         side: PositionSide = PositionSide.BUY,
         trade_mode: int = 0,
         send=...,
+        tick_time: datetime = T0,
     ) -> None:
+        self.tick_time = tick_time
         self.side = side
         self.trade_mode = trade_mode
         self.send = {
@@ -102,7 +109,7 @@ class PositionGateway:
         }
     def symbol_info_tick(self, symbol):
         return {
-            "time_msc": int(T0.timestamp() * 1000),
+            "time_msc": int(self.tick_time.timestamp() * 1000),
             "bid": 2510.0, "ask": 2510.2, "last": 2510.1,
         }
     def positions_get(self, symbol=None):
@@ -146,7 +153,7 @@ def _intent(action: PositionActionType, *, side=PositionSide.BUY) -> PositionAct
     )
 
 
-def _adapter(mode, gateway, ledger=None):
+def _adapter(mode, gateway, ledger=None, broker_time_normalizer=None):
     return MT5PositionActionAdapter(
         mode=mode,
         ledger=ledger or InMemoryPositionActionTransportLedger(),
@@ -156,6 +163,22 @@ def _adapter(mode, gateway, ledger=None):
         ),
         clock=lambda: T0 + timedelta(seconds=1),
         kill_switch=lambda: False,
+        broker_time_normalizer=broker_time_normalizer,
+    )
+
+
+def _session_normalizer(offset_hours: int) -> MT5BrokerTimeNormalizer:
+    raw_tick = T0 + timedelta(hours=offset_hours)
+    return MT5BrokerTimeNormalizer(
+        infer_broker_time_offset(
+            raw_tick_time=int(raw_tick.timestamp()),
+            raw_tick_time_msc=int(raw_tick.timestamp() * 1_000),
+            observed_at=T0,
+            canonical_instrument="XAUUSD",
+            resolved_broker_symbol="XAUUSD.demo",
+            instrument_resolution_id="rbi-test",
+            environment=MT5BrokerEnvironmentIdentity(broker_server="test"),
+        )
     )
 
 
@@ -328,3 +351,36 @@ def test_position_action_result_maps_to_canonical_runtime_feedback() -> None:
     )
     assert record.record_type is JournalRecordType.POSITION_ACTION_TRANSPORT_RESULT
     assert record.decode() == result
+
+
+def test_position_action_normalizes_broker_wall_clock_tick() -> None:
+    gateway = PositionGateway(tick_time=T0 + timedelta(hours=2))
+
+    unnormalized = _adapter(ExecutionMode.DEMO_ENABLED, gateway).execute(
+        _intent(PositionActionType.CLOSE_POSITION)
+    )
+    assert unnormalized.status is ExecutionResultStatus.FAILED
+    assert gateway.send_requests == []
+
+    result = _adapter(
+        ExecutionMode.DEMO_ENABLED,
+        gateway,
+        ledger=InMemoryPositionActionTransportLedger(),
+        broker_time_normalizer=_session_normalizer(2),
+    ).execute(_intent(PositionActionType.CLOSE_POSITION))
+
+    assert result.status is ExecutionResultStatus.FILLED
+    assert len(gateway.send_requests) == 1
+
+
+def test_position_action_offset_change_mid_session_blocks_mutation() -> None:
+    gateway = PositionGateway(tick_time=T0 + timedelta(hours=3))
+
+    result = _adapter(
+        ExecutionMode.DEMO_ENABLED,
+        gateway,
+        broker_time_normalizer=_session_normalizer(2),
+    ).execute(_intent(PositionActionType.CLOSE_POSITION))
+
+    assert result.status is ExecutionResultStatus.FAILED
+    assert gateway.send_requests == []

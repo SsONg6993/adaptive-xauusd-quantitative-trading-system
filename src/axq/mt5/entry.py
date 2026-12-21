@@ -26,6 +26,7 @@ from axq.mt5.preflight import (
     MT5TransportConfig,
     default_mt5_transport_config,
 )
+from axq.mt5.time_normalization import MT5BrokerTimeNormalizer
 from axq.runtime.clock import ensure_utc
 
 
@@ -145,6 +146,7 @@ class MT5ExecutionAdapter(ExecutionAdapter):
         config: MT5TransportConfig,
         clock: Callable[[], datetime],
         kill_switch: Callable[[], bool],
+        broker_time_normalizer: MT5BrokerTimeNormalizer | None = None,
     ) -> None:
         preflight = MT5EntryPreflight(
             gateway=gateway,
@@ -152,6 +154,7 @@ class MT5ExecutionAdapter(ExecutionAdapter):
             config=config,
             clock=clock,
             kill_switch=kill_switch,
+            broker_time_normalizer=broker_time_normalizer,
         )
         transport = MT5ExecutionTransport(
             gateway=gateway,

@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import math
 from collections.abc import Callable, Mapping
-from datetime import UTC, datetime
+from datetime import datetime
 
 from axq.execution_boundary import (
     ExecutionMode,
@@ -14,7 +14,12 @@ from axq.execution_boundary import (
     UnknownSubmissionState,
 )
 from axq.mt5.contracts import MT5Gateway, MT5SymbolMapping
-from axq.mt5.preflight import MT5TransportConfig, default_mt5_transport_config
+from axq.mt5.preflight import (
+    MT5TransportConfig,
+    broker_tick_time,
+    default_mt5_transport_config,
+)
+from axq.mt5.time_normalization import MT5BrokerTimeNormalizer
 from axq.position_actions import PositionActionIntent, PositionActionType
 from axq.position_actions.transport import (
     PositionActionTransportLedger,
@@ -37,7 +42,9 @@ class MT5PositionActionAdapter:
         clock: Callable[[], datetime],
         kill_switch: Callable[[], bool],
         config: MT5TransportConfig | None = None,
+        broker_time_normalizer: MT5BrokerTimeNormalizer | None = None,
     ) -> None:
+        self._broker_time = broker_time_normalizer
         self._mode = mode
         self._ledger = ledger
         self._gateway = gateway
@@ -184,11 +191,8 @@ class MT5PositionActionAdapter:
                 default=self._gateway.constants.symbol_trade_mode_disabled,
             ) == self._gateway.constants.symbol_trade_mode_disabled:
                 raise TransportFailure("symbol trading is disabled")
-            tick_raw = tick.get("time_msc")
-            if tick_raw is None:
-                raise TransportFailure("MT5 tick lacks time_msc")
             now = ensure_utc(self._clock())
-            tick_at = datetime.fromtimestamp(_float_value(tick_raw) / 1000.0, tz=UTC)
+            tick_at = broker_tick_time(tick, now, self._broker_time)
             age = (now - tick_at).total_seconds()
             if age < 0.0 or age > self._config.max_tick_age_seconds:
                 raise TransportFailure("MT5 tick is stale or ahead at submission time")

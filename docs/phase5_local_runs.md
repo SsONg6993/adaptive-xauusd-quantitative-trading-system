@@ -25,7 +25,7 @@ After merging into `main`, an activated project environment can use `python` in 
    & $pythonExe data/build_mt5_dataset.py --history-config configs/datasets/history/one_year.yaml --dataset-config configs/datasets/xauusd_m5.yaml --execute
    ```
 
-   Substitute `six_months.yaml` for a smaller first build or `two_years.yaml` only after the one-year quality report is acceptable. The command omits the still-open bar on every timeframe.
+   Bar times are converted from the broker clock to true UTC (`broker_clock: new-york+7` by default in the history config; run while the market is open so a fresh tick can confirm it, or add `--allow-unverified-clock`). Substitute `six_months.yaml` for a smaller first build or `two_years.yaml` only after the one-year quality report is acceptable. The command omits the still-open bar on every timeframe.
 
 3. Inspect the immutable dataset — LIGHT, CPU, run immediately after the build. Replace `DATASET_ID` with the printed ID.
 

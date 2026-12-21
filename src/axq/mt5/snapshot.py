@@ -172,6 +172,21 @@ class MT5BrokerSnapshotProvider:
             raise MT5SnapshotError(f"{code}: required MT5 response is unavailable")
         return value
 
+    def _object_time(self, raw_epoch_seconds: int) -> datetime:
+        """Position/order times use the same broker wall clock as ticks.
+
+        Verified against a Vantage demo terminal: deal prices match ticks at the
+        deal's own encoded time, and a position's time equals its opening deal's.
+        Without a session normalizer the legacy UTC reading is kept; that path also
+        reads the tick as UTC and fails CLOCK_SKEW on any broker ahead of UTC.
+        """
+        if self._broker_time is None:
+            return _epoch_seconds(raw_epoch_seconds)
+        try:
+            return self._broker_time.normalize_epoch_seconds(raw_epoch_seconds)
+        except MT5TimeNormalizationError as exc:
+            raise MT5SnapshotError(f"CLOCK_NORMALIZATION_FAILED: {exc}") from exc
+
     def _freshness(self, component: str, observed_at: datetime) -> ComponentFreshness:
         return ComponentFreshness(
             component=component,
@@ -262,7 +277,7 @@ class MT5BrokerSnapshotProvider:
             symbol=self._mapping.internal_symbol,
             side=side,
             volume_lots=_required_float(raw, "volume"),
-            opened_at=_epoch_seconds(_required_int(raw, "time")),
+            opened_at=self._object_time(_required_int(raw, "time")),
             open_price=_required_float(raw, "price_open"),
             current_price=_optional_float(raw.get("price_current")),
             stop_loss=_optional_price(raw.get("sl")),
@@ -291,11 +306,11 @@ class MT5BrokerSnapshotProvider:
             symbol=self._mapping.internal_symbol,
             order_type=order_type,
             volume_lots=_required_float(raw, "volume_current"),
-            created_at=_epoch_seconds(_required_int(raw, "time_setup")),
+            created_at=self._object_time(_required_int(raw, "time_setup")),
             price=_required_float(raw, "price_open"),
             stop_loss=_optional_price(raw.get("sl")),
             take_profit=_optional_price(raw.get("tp")),
-            expires_at=_epoch_seconds(expiration) if expiration else None,
+            expires_at=self._object_time(expiration) if expiration else None,
             setup_id=link.setup_id if link else None,
             thesis_id=link.thesis_id if link else None,
         )
